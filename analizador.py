@@ -12,12 +12,11 @@ st.set_page_config(
 )
 
 st.title("📊 QuantBet: Analizador de Riesgo y +EV")
-st.caption("Sube una captura de tu boleto (Underdog, PrizePicks, casas tradicionales) para auditar líneas en vivo y calcular tu stake óptimo.")
+st.caption("Sube una captura de tu boleto (Underdog, PrizePicks, casas tradicionales) para auditar líneas y calcular tu stake óptimo.")
 
 # --- CONFIGURACIÓN EN BARRA LATERAL ---
 with st.sidebar:
     st.header("⚙️ Configuración")
-    # Intenta leer la clave desde los secretos de la nube; si no existe, la pide en pantalla
     default_api_key = st.secrets.get("GEMINI_API_KEY", "") if "GEMINI_API_KEY" in st.secrets else ""
     api_key = st.text_input("Gemini API Key", value=default_api_key, type="password")
     
@@ -46,16 +45,16 @@ if uploaded_file is not None:
     image = Image.open(uploaded_file)
     st.image(image, caption="Boleto listo para auditar", use_container_width=True)
 
-    if st.button("🔍 Auditar Líneas en Vivo y Calcular Stake", type="primary", use_container_width=True):
+    if st.button("🔍 Auditar Líneas y Calcular Stake", type="primary", use_container_width=True):
         if not api_key:
             st.error("⚠️ Ingresa tu Gemini API Key en el menú lateral (icono `>` arriba a la izquierda) o configúrala en Secrets.")
         else:
-            with st.spinner("Consultando contexto en vivo, lesiones, estadísticas y calculando +EV..."):
+            with st.spinner("Analizando el boleto y calculando probabilidades..."):
                 try:
                     client = genai.Client(api_key=api_key)
 
                     prompt = f"""
-                    Actúa como un analista cuantitativo profesional de apuestas deportivas. Analiza la imagen de este boleto (apuesta derecha, parlay o pick'em) y usa la búsqueda de Google en tiempo real para verificar estadísticas recientes, lesiones de última hora y líneas del mercado actuales.
+                    Actúa como un analista cuantitativo profesional de apuestas deportivas. Analiza la imagen de este boleto (apuesta derecha, parlay o pick'em).
 
                     Parámetros del usuario:
                     - Bankroll total: ${bankroll_main:,.2f} USD
@@ -63,12 +62,12 @@ if uploaded_file is not None:
 
                     Responde en español con formato limpio y estructurado:
 
-                    ### 1. 📋 Desglose y Verificación en Vivo
+                    ### 1. 📋 Desglose del Boleto
                     - Lista cada selección (*leg*): jugador/equipo, mercado, línea del boleto y momio/multiplicador.
-                    - **Contexto real (Búsqueda en vivo):** Contrasta cada línea con el promedio reciente del jugador/equipo (últimos 5-10 partidos), estatus de lesiones hoy y si la línea del boleto está inflada o tiene valor frente al consenso del mercado.
+                    - Evalúa si las líneas parecen estándar, infladas o de alto riesgo según el tipo de mercado.
 
                     ### 2. 📐 Probabilidad Real vs. Pago Ofrecido
-                    - Estima la probabilidad real (%) de cada selección individual basándote en estadísticas y momios sin margen (*no-vig*).
+                    - Estima la probabilidad real (%) de cada selección individual basándote en los momios o el formato del boleto (sin margen de la casa / *no-vig*).
                     - Calcula la **probabilidad combinada real** del boleto completo frente a la **probabilidad implícita del pago** que ofrece la casa.
                     - Indica claramente si el boleto tiene Valor Esperado Positivo (**+EV**) o Negativo (**-EV**).
 
@@ -85,14 +84,14 @@ if uploaded_file is not None:
                       - Cómo reestructurarlo (por ejemplo, bajar de un parlay largo a una derecha o un parlay de 2 *legs* sólidos) y qué líneas alternativas buscar.
                     """
 
-                    # Activamos Google Search Grounding para estadísticas y líneas en vivo
-                  response = client.models.generate_content(
-    model="gemini-3.5-flash-lite",
-    contents=[image, prompt],
-    config=types.GenerateContentConfig(
-        temperature=0.2
-    )
-)
+                    response = client.models.generate_content(
+                        model="gemini-3.5-flash-lite",
+                        contents=[image, prompt],
+                        config=types.GenerateContentConfig(
+                            temperature=0.2
+                        )
+                    )
+
                     st.divider()
                     st.markdown(response.text)
 

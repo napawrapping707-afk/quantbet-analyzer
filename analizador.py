@@ -87,7 +87,7 @@ if uploaded_file is not None:
 
                     # Activamos Google Search Grounding para estadísticas y líneas en vivo
                     response = client.models.generate_content(
-                        model="gemini-2.5-flash",
+                        model="gemini-3.5-flash-lite",
                         contents=[image, prompt],
                         config=types.GenerateContentConfig(
                             temperature=0.2,

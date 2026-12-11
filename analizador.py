@@ -12,6 +12,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
+# --- FEED GRATUITO 1: ESPN (PARTIDOS Y LÍNEAS EN VIVO) ---
 @st.cache_data(ttl=120)
 def obtener_partidos_espn(deporte_sel, solo_en_vivo=False):
     base = "https://site.api.espn.com/apis/site/v2/sports"
@@ -72,7 +73,7 @@ def obtener_partidos_espn(deporte_sel, solo_en_vivo=False):
                     det = odds[0].get("details", "")
                     ou = odds[0].get("overUnder", "")
                     if det or ou:
-                        linea = f" | Línea: {det} O/U {ou}"
+                        linea = f" | Línea ref: {det} O/U {ou}"
 
                 tag = "🔴 EN VIVO" if estado == "in" else "🕒 Próximo"
                 marcador = f"({s_vis}-{s_loc})" if estado == "in" else ""
@@ -84,8 +85,42 @@ def obtener_partidos_espn(deporte_sel, solo_en_vivo=False):
 
     return partidos
 
+# --- FEED GRATUITO 2: KALSHI API PÚBLICA (MERCADOS DE PREDICCIÓN) ---
+@st.cache_data(ttl=180)
+def obtener_mercados_kalshi():
+    url = "https://api.elections.kalshi.com/trade-api/v2/markets"
+    params = {"status": "open", "limit": 100}
+    mercados_deportes = []
+    keywords = [
+        "NBA", "NFL", "MLB", "NHL", "SOCCER", "CHAMPIONS",
+        "PREMIER", "LALIGA", "LIGA MX", "UFC", "TENNIS", "GAME", "MATCH"
+    ]
+
+    try:
+        resp = requests.get(url, params=params, timeout=6)
+        if resp.status_code != 200:
+            return []
+        markets = resp.json().get("markets", [])
+        for m in markets:
+            ticker = m.get("ticker", "").upper()
+            titulo = m.get("title", "")
+            subtitulo = m.get("yes_sub_title", "")
+            yes_ask = m.get("yes_ask", 0)
+            no_ask = m.get("no_ask", 0)
+
+            texto_busqueda = f"{ticker} {titulo}".upper()
+            if any(k in texto_busqueda for k in keywords) and yes_ask > 0:
+                linea_k = f"- [Kalshi] {titulo} ({subtitulo}) | Sí: {yes_ask}¢ / No: {no_ask}¢"
+                mercados_deportes.append(linea_k)
+                if len(mercados_deportes) >= 25:
+                    break
+    except Exception:
+        return []
+
+    return mercados_deportes
+
 st.title("📊 QuantBet: Analizador +EV")
-st.caption("Audita boletos o arma parlays de 1, 2, 4 y 6 legs.")
+st.caption("Soporte para Kalshi, Underdog, PrizePicks y casas tradicionales.")
 
 with st.sidebar:
     st.header("⚙️ Configuración")
@@ -114,7 +149,14 @@ st.divider()
 
 tab1, tab2 = st.tabs(["📸 Auditar Boleto", "⚡ Generador 1-2-4-6 Legs"])
 
+# ==========================================
+# PESTAÑA 1: AUDITORÍA DE BOLETOS (SCREENSHOTS)
+# ==========================================
 with tab1:
+    plat_audit = st.selectbox(
+        "Plataforma del boleto (opcional)",
+        ["Auto-detectar", "Underdog Fantasy", "PrizePicks", "Kalshi", "Casa Tradicional (BetOnline/DraftKings)"]
+    )
     up_file = st.file_uploader("Sube captura del boleto", type=["png", "jpg", "jpeg", "webp"])
 
     if up_file is not None:
@@ -125,17 +167,20 @@ with tab1:
             if not api_key:
                 st.error("⚠️ Ingresa tu Gemini API Key en el menú lateral.")
             else:
-                with st.spinner("Analizando boleto..."):
+                with st.spinner("Auditando líneas y multiplicadores..."):
                     try:
                         client = genai.Client(api_key=api_key)
                         p1 = (
-                            f"Analista cuantitativo deportivo. Analiza este boleto. "
-                            f"Bankroll: ${bk_main:,.2f}. Kelly: {kelly_frac}. "
+                            f"Analista cuantitativo deportivo. Plataforma: {plat_audit}. "
+                            f"Analiza este boleto. Bankroll: ${bk_main:,.2f}. Kelly: {kelly_frac}. "
+                            "Si es Underdog o PrizePicks, evalúa los multiplicadores fijos (ej. 3x en 2-pick, 10x en 4-pick, 25x en 6-pick) "
+                            "contra la probabilidad implícita necesaria por leg (~57.7% en 2-pick, ~56.2% en 4-pick, ~54.3% en 6-pick). "
+                            "Si es Kalshi, evalúa el precio en centavos (¢) vs probabilidad real. "
                             "Responde en español:\n"
                             "### 1. 📋 Desglose del Boleto\n"
-                            "- Cada selección, línea, momio y si está inflada.\n"
+                            "- Cada selección, línea, momio/multiplicador y si está inflada.\n"
                             "### 2. 📐 Probabilidad Real vs Pago\n"
-                            "- Probabilidad individual y combinada vs pago. Indica +EV o -EV.\n"
+                            "- Probabilidad individual y combinada vs pago ofrecido. Indica +EV o -EV.\n"
                             "### 3. 🚦 Riesgo y Stake (Kelly)\n"
                             "- Nivel de riesgo y stake recomendado (máx 5%; si es -EV pon $0.00).\n"
                             "### 4. 🛡️ Alternativa Segura\n"
@@ -154,40 +199,32 @@ with tab1:
                     except Exception as e:
                         st.error(f"Error: {e}")
 
+# ==========================================
+# PESTAÑA 2: GENERADOR KALSHI / UNDERDOG / PRIZEPICKS
+# ==========================================
 with tab2:
-    st.subheader("Jugadas Escaladas (ESPN en Vivo)")
+    st.subheader("Jugadas Escaladas por Plataforma")
 
-    opciones_deporte = [
-        "Mixto",
-        "NBA",
-        "NFL",
-        "Fútbol",
-        "MLB",
-        "NHL"
-    ]
-
-    opciones_ventana = [
-        "Todos hoy",
-        "Solo En Vivo"
-    ]
-
-    opciones_mercado = [
-        "Balanceado",
-        "Player Props",
-        "Conservador"
-    ]
+    plataforma = st.selectbox(
+        "Plataforma objetivo",
+        [
+            "Underdog Fantasy (Higher/Lower Pick'em)",
+            "PrizePicks (More/Less Pick'em)",
+            "Kalshi (Contratos Sí/No en Centavos)",
+            "Mixto (Kalshi + Props + Líneas)"
+        ]
+    )
 
     c1, c2 = st.columns(2)
     with c1:
-        deporte = st.selectbox("Deporte", opciones_deporte)
+        deporte = st.selectbox("Deporte", ["Mixto", "NBA", "NFL", "Fútbol", "MLB", "NHL"])
     with c2:
-        momento = st.selectbox("Ventana", opciones_ventana)
+        momento = st.selectbox("Ventana", ["Todos hoy", "Solo En Vivo"])
 
-    enfoque = st.selectbox("Enfoque de mercados", opciones_mercado)
-
-    extra = st.text_input(
-        "Partidos o notas extra (opcional)",
-        placeholder="Ej: Lakers, Real Madrid, UFC..."
+    extra = st.text_area(
+        "Líneas específicas o jugadores (opcional)",
+        placeholder="Ej: LeBron 24.5 pts, Jokic 11.5 reb, o partidos específicos...",
+        height=75
     )
 
     if st.button("🚀 Generar 1, 2, 4 y 6 Legs", type="primary", use_container_width=True):
@@ -195,40 +232,53 @@ with tab2:
             st.error("⚠️ Ingresa tu Gemini API Key en el menú lateral.")
         else:
             solo_vivo = (momento == "Solo En Vivo")
-            with st.spinner("Buscando partidos en ESPN..."):
-                lista_partidos = obtener_partidos_espn(deporte, solo_en_vivo=solo_vivo)
+            with st.spinner("Consultando ESPN y contratos abiertos en Kalshi..."):
+                lista_espn = obtener_partidos_espn(deporte, solo_en_vivo=solo_vivo)
+                lista_kalshi = obtener_mercados_kalshi()
 
-            if lista_partidos:
-                titulo_exp = f"📡 {len(lista_partidos)} partidos reales detectados"
-                with st.expander(titulo_exp, expanded=False):
-                    st.markdown("\n".join(lista_partidos))
-                txt_partidos = "\n".join(lista_partidos)
+            if lista_espn or lista_kalshi:
+                total_ev = len(lista_espn) + len(lista_kalshi)
+                with st.expander(f"📡 {total_ev} eventos/mercados detectados en vivo", expanded=False):
+                    if lista_kalshi:
+                        st.markdown("**Contratos Kalshi:**")
+                        st.markdown("\n".join(lista_kalshi[:10]))
+                    if lista_espn:
+                        st.markdown("**Partidos ESPN:**")
+                        st.markdown("\n".join(lista_espn))
+                txt_espn = "\n".join(lista_espn) if lista_espn else "Sin partidos en ESPN."
+                txt_kalshi = "\n".join(lista_kalshi) if lista_kalshi else "Sin contratos deportivos abiertos en Kalshi ahora."
             else:
-                st.warning("Sin partidos activos en ESPN para este filtro. Se usarán tus notas.")
-                txt_partidos = "Sin partidos en feed automático."
+                st.warning("No se detectaron partidos activos en ESPN/Kalshi para este filtro. Se usarán tus notas.")
+                txt_espn = "Sin partidos en feed."
+                txt_kalshi = "Sin contratos en feed."
 
-            with st.spinner("Generando escalera de parlays..."):
+            with st.spinner(f"Armando escalera para {plataforma}..."):
                 try:
                     client = genai.Client(api_key=api_key)
                     ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
 
                     p2 = (
                         f"Analista cuantitativo deportivo. Fecha: {ahora}.\n"
-                        f"PARTIDOS REALES (ESPN):\n{txt_partidos}\n\n"
+                        f"PLATAFORMA OBJETIVO: {plataforma}\n"
+                        f"PARTIDOS REALES (ESPN):\n{txt_espn}\n\n"
+                        f"CONTRATOS REALES (KALSHI):\n{txt_kalshi}\n\n"
                         f"Filtros: Deporte={deporte} | Ventana={momento} | "
-                        f"Mercados={enfoque} | Extra={extra if extra else 'Ninguno'} | "
+                        f"Notas/Líneas del usuario={extra if extra else 'Ninguna'} | "
                         f"Bankroll=${bk_main:,.2f} (Unidad=${u_base:,.2f}).\n\n"
-                        "Usa SOLO los partidos reales listados (y notas extra). "
-                        "Si un juego está EN VIVO, ajusta al marcador y tiempo actual. "
-                        "Entrega 4 opciones en español:\n"
-                        "### 1. 🎯 Derecha (1 Leg)\n"
+                        "Reglas estrictas por plataforma:\n"
+                        "- Si es Underdog o PrizePicks: enfócate en Player Props (Higher/Lower o More/Less) sobre los partidos reales listados. "
+                        "Nota: en Underdog/PrizePicks el mínimo suele ser 2 picks, así que en la opción de 1 Leg indica la mejor derecha equivalente o el pick ancla base para combinar.\n"
+                        "- Si es Kalshi: usa contratos Sí/No en centavos (¢) y compara el precio implícito contra la línea real de ESPN para detectar valor (+EV).\n"
+                        "- Usa SOLO los partidos/mercados reales listados arriba (y notas del usuario). Si un juego está EN VIVO, ajusta al marcador actual.\n\n"
+                        "Entrega 4 opciones escaladas en español:\n"
+                        "### 1. 🎯 Derecha / Pick Ancla (1 Leg)\n"
                         "- Selección, probabilidad (%), stake ($) y razón.\n"
-                        "### 2. 🛡️ Parlay Conservador (2 Legs)\n"
-                        "- 2 picks sólidos, probabilidad (%), stake ($) y razón.\n"
-                        "### 3. ⚖️ Parlay Balanceado (4 Legs)\n"
-                        "- 4 picks equilibrados, probabilidad (%), stake ($) y riesgo.\n"
-                        "### 4. 🔥 Parlay Alto Pago (6 Legs)\n"
-                        "- 6 picks optimizados, probabilidad (%), stake ($) y advertencia."
+                        "### 2. 🛡️ Entrada Conservadora (2 Legs)\n"
+                        "- 2 picks sólidos, probabilidad combinada (%), stake ($) y razón.\n"
+                        "### 3. ⚖️ Entrada Balanceada (4 Legs)\n"
+                        "- 4 picks equilibrados, probabilidad combinada (%), stake ($) y riesgo.\n"
+                        "### 4. 🔥 Entrada Alto Pago (6 Legs)\n"
+                        "- 6 picks optimizados (sin correlación negativa), probabilidad combinada (%), stake ($) y advertencia."
                     )
 
                     res2 = client.models.generate_content(
